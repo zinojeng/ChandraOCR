@@ -1,0 +1,4 @@
+{
+    "command": "streamlit run chandra/scripts/app.py",
+    "outputDirectory": "."
+}

@@ -29,10 +29,16 @@ def generate_vllm(
     custom_headers: dict | None = None,
     max_failure_retries: int | None = None,
     bbox_scale: int = settings.BBOX_SCALE,
-    vllm_api_base: str = settings.VLLM_API_BASE,
+    vllm_api_base: str = None,
+    vllm_api_key: str = None,
 ) -> List[GenerationResult]:
+    if vllm_api_base is None:
+        vllm_api_base = settings.VLLM_API_BASE
+    if vllm_api_key is None:
+        vllm_api_key = settings.VLLM_API_KEY
+
     client = OpenAI(
-        api_key=settings.VLLM_API_KEY,
+        api_key=vllm_api_key,
         base_url=vllm_api_base,
         default_headers=custom_headers,
     )

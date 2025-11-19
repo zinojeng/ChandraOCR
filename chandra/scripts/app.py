@@ -10,6 +10,7 @@ from chandra.util import draw_layout
 from chandra.input import load_pdf_images
 from chandra.model.schema import BatchInputItem
 from chandra.output import parse_layout
+from chandra.prompts import PROMPT_MAPPING
 
 
 @st.cache_resource()
@@ -53,12 +54,32 @@ def embed_images_in_markdown(markdown: str, images: dict) -> str:
 def ocr_layout(
     img: Image.Image,
     model=None,
+    vllm_api_key=None,
+    vllm_api_base=None,
+    language="Original",
 ) -> (Image.Image, str):
+    
+    prompt_type = "ocr_layout"
+    prompt = None
+    
+    if language == "Traditional Chinese (zh-tw)":
+        base_prompt = PROMPT_MAPPING[prompt_type]
+        prompt = base_prompt + "\n\nTranslate the text content to Traditional Chinese (zh-tw)."
+
     batch = BatchInputItem(
         image=img,
-        prompt_type="ocr_layout",
+        prompt_type=prompt_type,
+        prompt=prompt
     )
-    result = model.generate([batch])[0]
+    
+    # Pass API key and base URL if provided
+    kwargs = {}
+    if vllm_api_key:
+        kwargs["vllm_api_key"] = vllm_api_key
+    if vllm_api_base:
+        kwargs["vllm_api_base"] = vllm_api_base
+
+    result = model.generate([batch], **kwargs)[0]
     layout = parse_layout(result.raw, img)
     layout_image = draw_layout(img, layout)
     return result, layout_image
@@ -73,12 +94,29 @@ st.markdown("""
 This app will let you try chandra, a layout-aware vision language model.
 """)
 
+# Sidebar Configuration
+st.sidebar.header("Configuration")
+
 # Get model mode selection
 model_mode = st.sidebar.selectbox(
     "Model Mode",
     ["None", "hf", "vllm"],
     index=0,
     help="Select how to run inference: hf loads the model in memory using huggingface transformers, vllm connects to a running vLLM server.",
+)
+
+vllm_api_key = None
+vllm_api_base = None
+
+if model_mode == "vllm":
+    vllm_api_key = st.sidebar.text_input("VLLM API Key", type="password", help="API Key for the vLLM server (optional if not required)")
+    vllm_api_base = st.sidebar.text_input("VLLM API Base URL", value="http://localhost:8000/v1", help="Base URL for the vLLM server")
+
+target_language = st.sidebar.selectbox(
+    "Target Language",
+    ["Original", "Traditional Chinese (zh-tw)"],
+    index=0,
+    help="Select the target language for the output."
 )
 
 # Only load model if a mode is selected
@@ -117,37 +155,41 @@ if run_ocr:
     if model_mode == "None":
         st.error("Please select a model mode (hf or vllm) to run OCR.")
     else:
-        result, layout_image = ocr_layout(
-            pil_image,
-            model,
-        )
-
-        # Embed images as base64 data URLs in the markdown
-        markdown_with_images = embed_images_in_markdown(result.markdown, result.images)
-
-        with col1:
-            html_tab, text_tab, layout_tab = st.tabs(
-                ["HTML", "HTML as text", "Layout Image"]
+        with st.spinner("Processing..."):
+            result, layout_image = ocr_layout(
+                pil_image,
+                model,
+                vllm_api_key=vllm_api_key,
+                vllm_api_base=vllm_api_base,
+                language=target_language
             )
-            with html_tab:
-                st.markdown(markdown_with_images, unsafe_allow_html=True)
-                st.download_button(
-                    label="Download Markdown",
-                    data=result.markdown,
-                    file_name=f"{in_file.name.rsplit('.', 1)[0]}_page{page_number if page_number is not None else 0}.md",
-                    mime="text/markdown",
-                )
-            with text_tab:
-                st.text(result.html)
 
-            if layout_image:
-                with layout_tab:
-                    st.image(
-                        layout_image,
-                        caption="Detected Layout",
-                        use_container_width=True,
+            # Embed images as base64 data URLs in the markdown
+            markdown_with_images = embed_images_in_markdown(result.markdown, result.images)
+
+            with col1:
+                html_tab, text_tab, layout_tab = st.tabs(
+                    ["HTML", "HTML as text", "Layout Image"]
+                )
+                with html_tab:
+                    st.markdown(markdown_with_images, unsafe_allow_html=True)
+                    st.download_button(
+                        label="Download Markdown",
+                        data=result.markdown,
+                        file_name=f"{in_file.name.rsplit('.', 1)[0]}_page{page_number if page_number is not None else 0}.md",
+                        mime="text/markdown",
                     )
-                    st.text_area(result.raw)
+                with text_tab:
+                    st.text(result.html)
+
+                if layout_image:
+                    with layout_tab:
+                        st.image(
+                            layout_image,
+                            caption="Detected Layout",
+                            use_container_width=True,
+                        )
+                        st.text_area("Raw Output", result.raw)
 
 with col2:
     st.image(pil_image, caption="Uploaded Image", use_container_width=True)
